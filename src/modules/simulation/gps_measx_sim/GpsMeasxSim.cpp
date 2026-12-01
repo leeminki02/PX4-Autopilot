@@ -42,6 +42,9 @@
 
 using namespace matrix;
 
+// L1 frequency
+static constexpr double kGpsL1FrequencyHz = 1575.42e6; // L1 frequency in Hz
+
 // WGS84 Constants
 static constexpr double CONSTANTS_R_OF_EARTH = 6378137.0;          // Semi-major axis (a)
 static constexpr double CONSTANTS_EARTH_E2 = 6.69437999014e-3;          // Eccentricity squared (e^2)
@@ -321,7 +324,7 @@ void GpsMeasxSim::Run()
 					      		&receiver_x, &receiver_y, &receiver_z);
 		Vector3d p_receiver(receiver_x, receiver_y, receiver_z);
 
-		// transform velocity to ecef
+		// transform own velocity to ecef
 		double lat_rad = math::radians(gpos_truth.lat);
 		double lon_rad = math::radians(gpos_truth.lon);
 		float sin_lat = sin(lat_rad);
@@ -444,9 +447,11 @@ void GpsMeasxSim::Run()
 				double doppler_induced = - (rel_vel_induced.dot(u_los_induced)) / lambda;
 
 				doppler_total = doppler_claimed + doppler_induced;
+				// add tx_drift noise for spoofed signal
+				doppler_total += kGpsL1FrequencyHz * sat_ecef.tx_drift;
 			}
 			
-			// add noise
+			// add thermal noise
 			doppler_total += (double)generate_wgn() * 0.5; // 0.5 Hz std dev
 			// int32[24] dopplerms		# Doppler Measurement (m/s) [*0.04 m/s]
 			int32_t doppler_ms = (int32_t)round(doppler_total / 0.04 * lambda);
