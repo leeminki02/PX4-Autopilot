@@ -8,6 +8,7 @@ uint64 host_epoch_us		# ROS host wall-clock epoch (us) at publish time; NOT name
 uint8 count			# Number of satellites visible to the receiver
 
 float64 tx_drift        # Transmitter clock drift model (s/s)
+float64 rx_drift        # Receiver clock drift model (s/s)
 
 uint8[18] svid	 		# Space vehicle ID [1..255], see scheme below
 
