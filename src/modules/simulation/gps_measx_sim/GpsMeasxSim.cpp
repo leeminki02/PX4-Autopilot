@@ -451,6 +451,10 @@ void GpsMeasxSim::Run()
 				doppler_total += kGpsL1FrequencyHz * sat_ecef.tx_drift;
 			}
 			
+
+			// add rx_drift noise for receiver
+			doppler_total += kGpsL1FrequencyHz * sat_ecef.rx_drift;
+
 			// add thermal noise
 			doppler_total += (double)generate_wgn() * 0.5; // 0.5 Hz std dev
 			// int32[24] dopplerms		# Doppler Measurement (m/s) [*0.04 m/s]
