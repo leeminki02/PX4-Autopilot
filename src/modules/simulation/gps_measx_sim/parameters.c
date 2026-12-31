@@ -53,7 +53,8 @@
 
 
 /**
- * Enable simulated GPS spoofing
+ * Deprecated: Enable simulated GPS spoofing
+ * TODO: remove.
  * @min 0
  * @max 1
  * @value 0 Disabled
@@ -61,6 +62,6 @@
  * @value 2 Mixed
  * @group Simulator
  */
-PARAM_DEFINE_INT32(SIM_EN_SPOOF, 0);
+// PARAM_DEFINE_INT32(SIM_EN_SPOOF, 0);
 
 

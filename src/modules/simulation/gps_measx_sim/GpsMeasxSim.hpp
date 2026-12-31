@@ -76,7 +76,6 @@ private:
 	void Run() override;
 
 	bool log_received = false;
-	int prev_sim_en_spoof = -1; //< represents unset
 
 
 	// generate white Gaussian noise sample with std=1
@@ -109,9 +108,9 @@ private:
 	uint32_t _sync_dbg_count{0};
 	int64_t _sync_dbg_latency_sum_us{0};
 	int64_t _sync_dbg_latency_max_us{0};
+	uint32_t _prev_spoofed_mask{0}; //< for logging spoofed_mask changes
 
 	DEFINE_PARAMETERS(
-		(ParamInt<px4::params::SIM_GPS_USED>) _sim_gps_used,
-		(ParamInt<px4::params::SIM_EN_SPOOF>) _sim_en_spoof
+		(ParamInt<px4::params::SIM_GPS_USED>) _sim_gps_used
 	)
 };

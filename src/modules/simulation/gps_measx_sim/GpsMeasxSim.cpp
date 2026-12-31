@@ -38,6 +38,7 @@
 #include <lib/geo/geo.h>
 #include <px4_platform_common/time.h>
 #include <algorithm>
+#include <cinttypes>
 #include <cmath>
 
 using namespace matrix;
@@ -164,55 +165,68 @@ void GpsMeasxSim::Run()
 		_gnss_ephemeris_out_pub.publish(eph);
 	}
 
-	bool position_updated = false;
-	if (_sim_en_spoof.get() == 0) {
-		if (_vehicle_global_position_sub.updated() && _vehicle_local_position_sub.updated()) {
-			position_updated = true;
-		}
-	} else {
-		if (_target_position_sub.updated()) {
-			position_updated = true;
+	satellite_ecef_s sat_ecef{};
+	const bool sat_updated = _satellite_ecef_sub.update(&sat_ecef);
+	if (!sat_updated) {
+		_satellite_ecef_sub.copy(&sat_ecef);
+	}
+
+	spoofer_position_s target{};
+	_target_position_sub.copy(&target);
+
+	uint32_t visible_mask = 0;
+	for (int i = 0; i < sat_ecef.count; i++) {
+		const uint8_t svid = sat_ecef.svid[i];
+		if (svid >= 1 && svid <= 32) {
+			visible_mask |= (1u << (svid - 1));
 		}
 	}
 
+	const uint32_t active_mask = target.spoofed_mask & visible_mask;
+	const bool is_benign = (active_mask == 0);
+	const bool is_full_spoof = (visible_mask != 0) && (active_mask == visible_mask);
+
+	if (sat_updated && active_mask != _prev_spoofed_mask) {
+		const char *mode_label = is_benign ? "benign" : (is_full_spoof ? "full" : "mixed");
+		PX4_INFO("GPS spoofer mask changed (%s): 0x%08" PRIX32 " -> 0x%08" PRIX32,
+			 mode_label, _prev_spoofed_mask, active_mask);
+		_prev_spoofed_mask = active_mask;
+	}
+
+	const bool position_updated =
+		_vehicle_global_position_sub.updated() && _vehicle_local_position_sub.updated();
+
 	if (position_updated) {
-		// reported position/velocity for sensor_gps, sourced from vehicle_*_position (benign)
-		// or target_position (spoofed claimed position), unified here since sensor_gps only needs a
+		vehicle_global_position_s gpos{};
+		vehicle_local_position_s lpos{};
+		_vehicle_global_position_sub.copy(&gpos);
+		_vehicle_local_position_sub.copy(&lpos);
+
+		// reported position/velocity for sensor_gps, sourced from vehicle_*_position (benign/mixed)
+		// or target_position (full spoof claimed position), unified here since sensor_gps only needs a
 		// handful of scalar fields regardless of which uORB message they came from.
 		double report_lat = 0.0, report_lon = 0.0;
 		float report_alt = 0.0f;
 		uint64_t report_timestamp_sample = 0;
 		Vector3f report_vel{};
 
-		if (_sim_en_spoof.get() != 1) {
-			// if 0 (benign) or 2 (mixed), use true position for sensor_gps.
-			// explanation: for mixed mode, for more dynamic behavior testings, we should make the simulation of valid positioning (but the gnss_raw_measx measurements will be distorted)
-			// GPS spoofer simulation disabled: benign behavior
-			vehicle_local_position_s lpos{};
-			vehicle_global_position_s gpos{};
-			_vehicle_local_position_sub.copy(&lpos);
-			_vehicle_global_position_sub.copy(&gpos);
+		if (!is_full_spoof) {
+			// benign or mixed mode: use true position for sensor_gps.
+			// TODO: make sure it's good implementation. maybe we need to add some kind of saturation behavior or something..
 			report_lat = gpos.lat;
 			report_lon = gpos.lon;
 			report_alt = gpos.alt;
 			report_timestamp_sample = gpos.timestamp_sample;
 			report_vel = Vector3f{lpos.vx, lpos.vy, lpos.vz};
 		} else {
-			// GPS spoofer simulation enabled: sensor_gps reports the claimed target position,
-			// i.e. what the spoof wants the receiver to believe it is at.
-			// warn once "spoofer enabled"
-			if (!_has_warned_spoofer) {
-				PX4_WARN("GPS spoofer simulation enabled");
-				_has_warned_spoofer = true;
-			}
-			spoofer_position_s target{};
-			_target_position_sub.copy(&target);
+			// full spoof: sensor_gps reports the claimed target PVT.
 			report_lat = target.lat;
 			report_lon = target.lon;
 			report_alt = target.alt;
 			report_timestamp_sample = target.timestamp_sample;
 			report_vel = Vector3f{target.vx, target.vy, target.vz};
 		}
+
 
 		double latitude = report_lat + math::degrees((double)generate_wgn() * 0.2 / CONSTANTS_RADIUS_OF_EARTH);
 		double longitude = report_lon + math::degrees((double)generate_wgn() * 0.2 / CONSTANTS_RADIUS_OF_EARTH);
@@ -280,13 +294,10 @@ void GpsMeasxSim::Run()
 
 	}
 	
-	if (_satellite_ecef_sub.updated()) { // I hope this is always true when we reach here
+	if (sat_updated) { // I hope this is always true when we reach here
 		/* signal property simulator */
 		perf_count(_sat_ecef_trigger_interval_perf);
 
-		/* get satellite ecef positions from _satellite_ecef_sub */
-		satellite_ecef_s sat_ecef{};
-		_satellite_ecef_sub.copy(&sat_ecef);
 		// TODO: calculate doppler shifts with noise using groundtruth positions
 		// PX4_INFO("Received %d satellites from satellite_ecef_groundtruth", sat_ecef.count); //< TODO: make this be printed only once.
 		if (!log_received) {
@@ -347,34 +358,6 @@ void GpsMeasxSim::Run()
 		Vector3f v_receiver_f = R_ned_to_ecef * v_ned;
 		Vector3d v_receiver(v_receiver_f(0), v_receiver_f(1), v_receiver_f(2));
 
-		/* load emitter (physical) and target (claimed) positions as ecef */
-		int8_t sim_en_spoof = _sim_en_spoof.get();
-		// log
-		if (prev_sim_en_spoof != sim_en_spoof) {
-			bool valid_mode = false;
-			switch (sim_en_spoof) {
-			case 0:
-				PX4_INFO("GPS spoofer simulation disabled");
-				valid_mode = true;
-				break;
-			case 1:
-				PX4_WARN("GPS spoofer simulation enabled");
-				valid_mode = true;
-				break;
-			case 2:
-				PX4_WARN("GPS spoofer simulation enabled in mixed mode");
-				valid_mode = true;
-				break;
-			default:
-				PX4_ERR("Unexpected SIM_EN_SPOOF value: %d, ignoring", sim_en_spoof);
-				break;
-			}
-			if (valid_mode) {
-				prev_sim_en_spoof = sim_en_spoof;
-			}
-		}
-
-		bool is_benign = (sim_en_spoof == 0);
 		// emitter: spoofer's physical location, contributes D_induced(emitter, receiver).
 		Vector3d p_emitter(0.0, 0.0, 0.0);
 		Vector3d v_emitter(0.0, 0.0, 0.0);
@@ -396,9 +379,6 @@ void GpsMeasxSim::Run()
 			Vector3f v_emitter_f = R_ned_to_ecef * v_ned_emitter;
 			v_emitter = Vector3d(v_emitter_f(0), v_emitter_f(1), v_emitter_f(2));
 
-			spoofer_position_s target{};
-			_target_position_sub.copy(&target);
-
 			double target_x, target_y, target_z;
 			map_projection_global_get_ecef(target.lat, target.lon, target.alt,
 						       &target_x, &target_y, &target_z);
@@ -419,17 +399,18 @@ void GpsMeasxSim::Run()
 		gnss_raw_measx.flags = 1;  // TOW set
 
 		int count = 0;
-		// if sim_en_spoof is 2 (mixed), create a spoofing effect on half of the satellites and benign on the other half
-		// the selection of which satellites are spoofed: even svid-ed satellites are simulated as spoofed.
-		
+
 		for (int i = 0; i < sat_ecef.count; i++) {
 			Vector3d p_sat(sat_ecef.p_x[i], sat_ecef.p_y[i], sat_ecef.p_z[i]);
 			Vector3d v_sat(sat_ecef.v_x[i], sat_ecef.v_y[i], sat_ecef.v_z[i]);
 
 			double doppler_total = 0.0;
 			const double lambda = 0.19029367279836487; // TODO: check L1 frequency wavelength
+
+			const uint8_t svid = sat_ecef.svid[i];
+			const bool is_sv_spoofed = (svid >= 1 && svid <= 32) && ((target.spoofed_mask & (1u << (svid - 1))) != 0);
 			
-			if (is_benign || (sim_en_spoof == 2 && (sat_ecef.svid[i] % 2 != 0))) { 
+			if (!is_sv_spoofed) { 
 				// benign observation: D_benign = D_claimed(sat, receiver)
 				Vector3d rel_vel = v_sat - v_receiver;
 				Vector3d u_los = (p_sat - p_receiver).normalized(); // line-of-sight unit vector
@@ -464,7 +445,7 @@ void GpsMeasxSim::Run()
 
 			double true_range = 0.0;
 
-			if (is_benign || (sim_en_spoof == 2 && (sat_ecef.svid[i] % 2 != 0))) {
+			if (!is_sv_spoofed) {
 				true_range = (p_sat - p_receiver).norm();
 			} else {
 				double range_claimed = (p_sat - p_target).norm();

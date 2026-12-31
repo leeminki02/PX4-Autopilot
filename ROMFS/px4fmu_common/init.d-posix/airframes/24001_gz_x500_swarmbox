@@ -4,7 +4,7 @@
 
 # for GPS signal simulation
 param set-default SENS_EN_GPSSIM 1
-param set-default SIM_EN_SPOOF 1
+# param set-default SIM_EN_SPOOF 1
 
 param set-default UXRCE_DDS_SYNCT 0
 param set-default UXRCE_DDS_SYNCC 1
