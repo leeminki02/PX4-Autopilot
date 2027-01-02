@@ -35,6 +35,12 @@ publications:
     type: px4_msgs::msg::VehicleGlobalPosition
     rate_limit: 50.
 
+  - topic: /fmu/out/vehicle_global_position_groundtruth
+    type: px4_msgs::msg::VehicleGlobalPosition
+    rate_limit: 10.
+    # NOTE: Simulation-only ground truth: consumed exclusively by env_sim (e.g. spoofing coverage / covert ramp),
+    # never by onboard estimation or spoofing detection nodes.
+
   - topic: /fmu/out/vehicle_gps_position
     type: px4_msgs::msg::SensorGps
     rate_limit: 50.
